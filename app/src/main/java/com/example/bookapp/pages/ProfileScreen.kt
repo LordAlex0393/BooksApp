@@ -76,11 +76,14 @@ fun ProfileScreen(
     viewModel: ProfileViewModel = viewModel(factory = ProfileViewModelFactory()),
     sharedLibraryViewModel: LibraryViewModel = viewModel(factory = LibraryViewModelFactory(BookRepository()))
 ) {
-    val bookLists by viewModel.bookLists.collectAsState()
+    val sharedLists by sharedLibraryViewModel.userLists.collectAsState()
+    val profileLists by viewModel.bookLists.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     var showCreateListDialog by remember { mutableStateOf(false) }
     var newListName by remember { mutableStateOf("") }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    val displayLists = if (sharedLists.isNotEmpty()) sharedLists else profileLists
 
     val error by viewModel.error.collectAsState()
     error?.let { err ->
@@ -92,18 +95,14 @@ fun ProfileScreen(
 
     LaunchedEffect(Unit) {
         UserSession.currentUser.value?.id?.let { userId ->
-            viewModel.loadUserBookLists(userId, forceRefresh = true)
-            sharedLibraryViewModel.loadUserLists(userId, forceRefresh = true)
+            if (sharedLists.isEmpty()) {
+                viewModel.loadUserBookLists(userId, forceRefresh = true)
+            }
+            sharedLibraryViewModel.loadUserLists(userId, forceRefresh = false)
         }
     }
 
-    LaunchedEffect(bookLists) {
-        UserSession.currentUser.value?.id?.let { userId ->
-            sharedLibraryViewModel.loadUserLists(userId, forceRefresh = true)
-        }
-    }
-
-    if (isLoading) {
+    if (isLoading && displayLists.isEmpty()) {
         LoadingIndicator()
         return
     }
@@ -145,6 +144,7 @@ fun ProfileScreen(
                         if (newListName.isNotBlank()) {
                             UserSession.currentUser.value?.id?.let { userId ->
                                 viewModel.createBookList(userId, newListName.trim())
+                                sharedLibraryViewModel.loadUserLists(userId, forceRefresh = true)
                             }
                             newListName = ""
                             showCreateListDialog = false
@@ -192,8 +192,8 @@ fun ProfileScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(bookLists.size) { index ->
-                BookListSection(bookLists[index], navController)
+            items(displayLists.size) { index ->
+                BookListSection(displayLists[index], navController)
             }
 
             item {

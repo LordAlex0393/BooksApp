@@ -18,11 +18,11 @@ class BookRepository {
     private val cache = mutableMapOf<String, List<BookList>>()
     private val similarBooksCache = mutableMapOf<String, List<Book>>()
 
-    suspend fun getUserBookLists(userId: String): List<BookList> {
-        return cache[userId] ?: loadAndCacheUserBookLists(userId)
+    suspend fun getUserBookLists(userId: String): List<BookList> = withContext(Dispatchers.IO) {
+        cache[userId] ?: loadAndCacheUserBookLists(userId)
     }
 
-    private suspend fun loadAndCacheUserBookLists(userId: String): List<BookList> = withContext(Dispatchers.IO) {
+    private suspend fun loadAndCacheUserBookLists(userId: String): List<BookList> {
         val bookListsDB = SupabaseClient.client
             .from("book_lists")
             .select(Columns.raw("""
@@ -47,7 +47,7 @@ class BookRepository {
         }
 
         cache[userId] = bookLists
-        bookLists
+        return bookLists
     }
 
     private suspend fun getBooksByListId(bookListId: String): List<Book> = withContext(Dispatchers.IO) {
@@ -198,13 +198,20 @@ class BookRepository {
                 }
                 .decodeSingle<BookList>()
 
-            SupabaseClient.client.from("user_book_lists")
-                .insert(
-                    mapOf(
-                        "user_id" to userId,
-                        "book_list_id" to newList.id
-                    )
-                )
+            try {
+                SupabaseClient.client.from("user_book_lists")
+                    .upsert(
+                        mapOf(
+                            "user_id" to userId,
+                            "book_list_id" to newList.id
+                        )
+                    ) {
+                        onConflict = "user_id,book_list_id"
+                        ignoreDuplicates = true
+                    }
+            } catch (e: Exception) {
+                Log.w("BookRepository", "user_book_lists link already exists via DB trigger", e)
+            }
 
             cache.clear()
             newList.copy(books = emptyList())

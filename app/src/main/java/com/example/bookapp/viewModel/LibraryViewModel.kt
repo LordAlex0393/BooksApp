@@ -1,5 +1,6 @@
 package com.example.bookapp.viewModel
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.bookapp.models.Book
@@ -43,6 +44,8 @@ class LibraryViewModel(private val repository: BookRepository) : ViewModel() {
 
     private val _selectedYearFilter = MutableStateFlow(YearFilter.ALL)
     val selectedYearFilter: StateFlow<YearFilter> = _selectedYearFilter.asStateFlow()
+
+    private var isSavingLists = false
 
     val availableGenres: StateFlow<List<String>> = _books
         .map { list ->
@@ -113,6 +116,7 @@ class LibraryViewModel(private val repository: BookRepository) : ViewModel() {
     }
 
     fun loadUserLists(userId: String, forceRefresh: Boolean = false) {
+        if (isSavingLists) return
         viewModelScope.launch {
             try {
                 if (forceRefresh) {
@@ -130,7 +134,7 @@ class LibraryViewModel(private val repository: BookRepository) : ViewModel() {
         book: Book,
         checkedExistingLists: Map<String, Boolean>,
         newListsToCreate: List<Pair<String, Boolean>>,
-        onComplete: (Boolean) -> Unit = {}
+        onComplete: (Boolean, String?) -> Unit = { _, _ -> }
     ) {
         val currentLists = _userLists.value
         val optimisticExisting = currentLists.map { list ->
@@ -156,19 +160,30 @@ class LibraryViewModel(private val repository: BookRepository) : ViewModel() {
         }
         _userLists.value = optimisticExisting + optimisticNew
 
+        isSavingLists = true
         viewModelScope.launch {
             try {
                 for ((listName, isChecked) in newListsToCreate) {
                     val trimmedName = listName.trim()
                     if (trimmedName.isNotBlank()) {
-                        val created = repository.createBookList(userId, trimmedName)
+                        val isUnique = repository.isListNameUnique(userId, trimmedName)
+                        val targetListId = if (isUnique) {
+                            repository.createBookList(userId, trimmedName).id
+                        } else {
+                            repository.clearCache()
+                            repository.getUserBookLists(userId)
+                                .firstOrNull { it.creator_id == userId && it.name.equals(trimmedName, ignoreCase = true) }
+                                ?.id
+                                ?: throw Exception("Список «$trimmedName» уже существует")
+                        }
                         if (isChecked) {
-                            repository.addBookToList(created.id, book.id)
+                            repository.addBookToList(targetListId, book.id)
                         }
                     }
                 }
 
                 for ((listId, isChecked) in checkedExistingLists) {
+                    if (listId.startsWith("optimistic_")) continue
                     val wasInList = currentLists
                         .find { it.id == listId }
                         ?.books?.any { it.id == book.id } ?: false
@@ -183,15 +198,18 @@ class LibraryViewModel(private val repository: BookRepository) : ViewModel() {
                 repository.clearCache()
                 _userLists.value = repository.getUserBookLists(userId)
                     .filter { it.creator_id == userId }
-                onComplete(true)
+                onComplete(true, null)
             } catch (e: Exception) {
+                Log.e("LibraryViewModel", "Error saving lists selection", e)
                 repository.clearCache()
                 try {
                     _userLists.value = repository.getUserBookLists(userId)
                         .filter { it.creator_id == userId }
                 } catch (_: Exception) {
                 }
-                onComplete(false)
+                onComplete(false, e.message)
+            } finally {
+                isSavingLists = false
             }
         }
     }
