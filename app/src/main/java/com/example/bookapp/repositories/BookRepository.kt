@@ -22,7 +22,7 @@ class BookRepository {
         return cache[userId] ?: loadAndCacheUserBookLists(userId)
     }
 
-    private suspend fun loadAndCacheUserBookLists(userId: String): List<BookList> {
+    private suspend fun loadAndCacheUserBookLists(userId: String): List<BookList> = withContext(Dispatchers.IO) {
         val bookListsDB = SupabaseClient.client
             .from("book_lists")
             .select(Columns.raw("""
@@ -47,7 +47,7 @@ class BookRepository {
         }
 
         cache[userId] = bookLists
-        return bookLists
+        bookLists
     }
 
     private suspend fun getBooksByListId(bookListId: String): List<Book> = withContext(Dispatchers.IO) {
@@ -131,7 +131,7 @@ class BookRepository {
             .toBook()
     }
 
-    suspend fun saveReview(review: Review) {
+    suspend fun saveReview(review: Review) = withContext(Dispatchers.IO) {
         try {
             SupabaseClient.client.from("reviews")
                 .upsert(review) {
@@ -145,8 +145,8 @@ class BookRepository {
         }
     }
 
-    suspend fun getUserReview(bookId: String, userId: String): Review? {
-        return SupabaseClient.client.from("reviews")
+    suspend fun getUserReview(bookId: String, userId: String): Review? = withContext(Dispatchers.IO) {
+        SupabaseClient.client.from("reviews")
             .select {
                 filter {
                     eq("book_id", bookId)
@@ -156,7 +156,7 @@ class BookRepository {
             .decodeSingleOrNull()
     }
 
-    suspend fun removeBookFromList(listId: String, bookId: String) {
+    suspend fun removeBookFromList(listId: String, bookId: String) = withContext(Dispatchers.IO) {
         SupabaseClient.client.from("book_list_items")
             .delete {
                 filter {
@@ -167,7 +167,7 @@ class BookRepository {
         cache.clear()
     }
 
-    suspend fun addBookToList(listId: String, bookId: String) {
+    suspend fun addBookToList(listId: String, bookId: String) = withContext(Dispatchers.IO) {
         try {
             SupabaseClient.client.from("book_list_items")
                 .insert(
@@ -184,7 +184,7 @@ class BookRepository {
         }
     }
 
-    suspend fun createBookList(userId: String, listName: String): BookList {
+    suspend fun createBookList(userId: String, listName: String): BookList = withContext(Dispatchers.IO) {
         try {
             val newList = SupabaseClient.client.from("book_lists")
                 .insert(
@@ -207,15 +207,14 @@ class BookRepository {
                 )
 
             cache.clear()
-            return newList.copy(books = emptyList())
-
+            newList.copy(books = emptyList())
         } catch (e: Exception) {
             Log.e("BookRepository", "Error creating list", e)
             throw e
         }
     }
 
-    suspend fun deleteBookList(listId: String) {
+    suspend fun deleteBookList(listId: String) = withContext(Dispatchers.IO) {
         try {
             SupabaseClient.client.from("book_lists")
                 .delete {
@@ -228,8 +227,8 @@ class BookRepository {
         }
     }
 
-    suspend fun isListNameUnique(userId: String, name: String): Boolean {
-        return SupabaseClient.client.from("book_lists")
+    suspend fun isListNameUnique(userId: String, name: String): Boolean = withContext(Dispatchers.IO) {
+        SupabaseClient.client.from("book_lists")
             .select {
                 filter {
                     eq("creator_id", userId)
@@ -313,10 +312,10 @@ class BookRepository {
         val id: String,
         val title: String,
         val author: String,
-        val cover_url: String,
-        val description: String,
-        val year: Int,
-        val avg_rating: Double,
+        val cover_url: String? = null,
+        val description: String? = null,
+        val year: Int? = null,
+        val avg_rating: Double? = null,
         val book_genres: List<BookGenreRelation> = emptyList()
     ) {
         fun toBook() = Book(
@@ -324,7 +323,7 @@ class BookRepository {
             title = title,
             author = author,
             genres = book_genres.mapNotNull { it.genres },
-            cover_url = cover_url,
+            cover_url = cover_url ?: "",
             description = description,
             year = year,
             avg_rating = avg_rating
@@ -336,10 +335,10 @@ class BookRepository {
         val id: String,
         val title: String,
         val author: String,
-        val cover_url: String,
-        val description: String,
-        val year: Int,
-        val avg_rating: Double,
+        val cover_url: String? = null,
+        val description: String? = null,
+        val year: Int? = null,
+        val avg_rating: Double? = null,
         val book_genres: List<BookGenreRelation> = emptyList(),
         val reviews: List<Review> = emptyList()
     ) {
@@ -348,7 +347,7 @@ class BookRepository {
             title = title,
             author = author,
             genres = book_genres.mapNotNull { it.genres },
-            cover_url = cover_url,
+            cover_url = cover_url ?: "",
             description = description,
             year = year,
             avg_rating = avg_rating,

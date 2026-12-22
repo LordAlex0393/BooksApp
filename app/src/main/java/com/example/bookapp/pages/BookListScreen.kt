@@ -1,6 +1,5 @@
 package com.example.bookapp.pages
 
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -25,8 +24,6 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -60,9 +57,14 @@ import androidx.navigation.NavController
 import coil.compose.rememberAsyncImagePainter
 import com.example.bookapp.models.Book
 import com.example.bookapp.models.UserSession
+import com.example.bookapp.repositories.BookRepository
 import com.example.bookapp.ui.theme.LoadingIndicator
+import com.example.bookapp.ui.theme.SurfaceCard
+import com.example.bookapp.ui.theme.TextPrimary
 import com.example.bookapp.ui.theme.TextSecondary
+import com.example.bookapp.viewModel.LibraryViewModel
 import com.example.bookapp.viewModel.ProfileViewModel
+import com.example.bookapp.viewModelFactory.LibraryViewModelFactory
 import com.example.bookapp.viewModelFactory.ProfileViewModelFactory
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -70,7 +72,8 @@ import com.example.bookapp.viewModelFactory.ProfileViewModelFactory
 fun BookListScreen(
     navController: NavController,
     listId: String,
-    viewModel: ProfileViewModel = viewModel(factory = ProfileViewModelFactory())
+    viewModel: ProfileViewModel = viewModel(factory = ProfileViewModelFactory()),
+    sharedLibraryViewModel: LibraryViewModel = viewModel(factory = LibraryViewModelFactory(BookRepository()))
 ) {
     val bookLists by viewModel.bookLists.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
@@ -78,11 +81,16 @@ fun BookListScreen(
 
     LaunchedEffect(listId) {
         UserSession.currentUser.value?.id?.let { userId ->
-            viewModel.loadUserBookLists(userId)
+            viewModel.loadUserBookLists(userId, forceRefresh = true)
         }
     }
 
-    // Красивый диалог подтверждения удаления всего списка
+    LaunchedEffect(bookLists) {
+        UserSession.currentUser.value?.id?.let { userId ->
+            sharedLibraryViewModel.loadUserLists(userId, forceRefresh = true)
+        }
+    }
+
     if (showDeleteListDialog) {
         AlertDialog(
             onDismissRequest = { showDeleteListDialog = false },
@@ -94,7 +102,10 @@ fun BookListScreen(
                 Button(
                     onClick = {
                         viewModel.deleteBookList(listId) {
-                            navController.navigate("profile")
+                            UserSession.currentUser.value?.id?.let { userId ->
+                                sharedLibraryViewModel.loadUserLists(userId, forceRefresh = true)
+                            }
+                            navController.popBackStack()
                         }
                         showDeleteListDialog = false
                     },
@@ -117,7 +128,7 @@ fun BookListScreen(
         return
     }
 
-    val currentList = bookLists.find { it.id.toString() == listId }
+    val currentList = bookLists.find { it.id == listId }
 
     Scaffold(
         topBar = {
@@ -175,7 +186,7 @@ fun BookListScreen(
                         ) {
                             Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Удалить пустой список")
+                            Text("Удалить список")
                         }
                     }
                 }
@@ -196,7 +207,6 @@ fun BookListScreen(
                             )
                         }
 
-                        // Аккуратная кнопка удаления непустого списка в самом конце ленты
                         item {
                             Column(
                                 modifier = Modifier
@@ -231,215 +241,58 @@ fun BookListScreen(
 }
 
 @Composable
-fun BookListItem(
+private fun BookListItem(
     book: Book,
     listId: String,
     navController: NavController,
     onDeleteClick: (String) -> Unit
 ) {
-    var showDeleteDialog by remember { mutableStateOf(false) }
-
-    // Диалог подтверждения удаления конкретной книги из подборки
-    if (showDeleteDialog) {
-        AlertDialog(
-            onDismissRequest = { showDeleteDialog = false },
-            shape = RoundedCornerShape(24.dp),
-            containerColor = MaterialTheme.colorScheme.surface,
-            title = { Text("Исключить книгу", style = MaterialTheme.typography.headlineMedium.copy(fontSize = 18.sp)) },
-            text = { Text("Вы точно хотите убрать эту книгу из текущего списка?", style = MaterialTheme.typography.bodyMedium, color = TextSecondary) },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onDeleteClick(book.id)
-                        showDeleteDialog = false
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Text("Убрать")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteDialog = false }) {
-                    Text("Отмена", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
-                }
-            }
-        )
-    }
-
-    // Использование Card с ручной тенью убирает визуальный баг на закруглениях углов
-    Card(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .shadow(elevation = 2.dp, shape = RoundedCornerShape(16.dp)) // Мягкая и равномерная тень по всему периметру
-            .animateContentSize(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            .shadow(2.dp, RoundedCornerShape(16.dp))
+            .background(SurfaceCard, RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(16.dp))
+            .clickable { navController.navigate("book/${book.id}") }
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
+        val painter = rememberAsyncImagePainter(model = book.cover_url)
+        Image(
+            painter = painter,
+            contentDescription = "Обложка: ${book.title}",
+            contentScale = ContentScale.Crop,
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // Книжная портретная обложка
-            Box(
-                modifier = Modifier
-                    .width(75.dp)
-                    .height(115.dp)
-                    .clickable(
-                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                        indication = null
-                    ) { navController.navigate("book/${book.id}") }
-            ) {
-                BookCoverImage(coverUrl = book.cover_url)
-            }
-
-            Spacer(modifier = Modifier.width(16.dp))
-
-            // Текстовая информация о книге
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable(
-                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                        indication = null
-                    ) { navController.navigate("book/${book.id}") }
-            ) {
-                Text(
-                    text = book.title ?: "Без названия",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, fontSize = 16.sp),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                Spacer(modifier = Modifier.height(2.dp))
-
-                Text(
-                    text = book.author ?: "Автор неизвестен",
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
-                    color = TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-                // Нижний ряд: Горизонтальный скролл ВСЕХ жанров + Год издания
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // Скролл-лента для жанров (занимает доступное пространство слева)
-                    androidx.compose.foundation.lazy.LazyRow(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (book.genres.isEmpty()) {
-                            item {
-                                Box(
-                                    modifier = Modifier
-                                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f), RoundedCornerShape(6.dp))
-                                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                                ) {
-                                    Text(
-                                        text = "Книга",
-                                        style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 11.sp)
-                                    )
-                                }
-                            }
-                        } else {
-                            items(book.genres.size) { index ->
-                                val genreName = book.genres[index].name.trim()
-                                if (genreName.isNotBlank()) {
-                                    Box(
-                                        modifier = Modifier
-                                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.08f), RoundedCornerShape(6.dp))
-                                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                                    ) {
-                                        Text(
-                                            text = genreName,
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                color = MaterialTheme.colorScheme.primary,
-                                                fontWeight = FontWeight.SemiBold,
-                                                fontSize = 11.sp
-                                            ),
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Бейдж года издания (всегда прижат к правой части перед корзиной)
-                    Box(
-                        modifier = Modifier
-                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f), RoundedCornerShape(6.dp))
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = book.year?.toString()?.plus(" г.") ?: "—",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                color = TextSecondary,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 11.sp
-                            )
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.width(8.dp))
-
-            // Иконка удаления (корзина) с мягким круглым фоном
-            IconButton(
-                onClick = { showDeleteDialog = true },
-                modifier = Modifier
-                    .size(36.dp)
-                    .background(MaterialTheme.colorScheme.error.copy(alpha = 0.08f), androidx.compose.foundation.shape.CircleShape)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.DeleteOutline,
-                    contentDescription = "Удалить книгу",
-                    tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-        }
-    }
-}
-
-
-@Composable
-fun BookCoverImage(coverUrl: String?) {
-    val painter = rememberAsyncImagePainter(model = coverUrl)
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .clip(RoundedCornerShape(8.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-    ) {
-        if (coverUrl != null) {
-            Image(
-                painter = painter,
-                contentDescription = "Обложка",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
+                .width(56.dp)
+                .height(82.dp)
+                .clip(RoundedCornerShape(10.dp))
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = book.title,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    fontSize = 15.sp
+                ),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
-        } else {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "📖",
-                    fontSize = 24.sp
-                )
-            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = book.author,
+                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        IconButton(onClick = { onDeleteClick(book.id) }) {
+            Icon(
+                imageVector = Icons.Default.DeleteOutline,
+                contentDescription = "Удалить из списка",
+                tint = MaterialTheme.colorScheme.error
+            )
         }
     }
 }

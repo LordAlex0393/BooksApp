@@ -3,6 +3,7 @@ package com.example.bookapp.pages
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -32,6 +33,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -58,17 +60,21 @@ import coil.compose.rememberAsyncImagePainter
 import com.example.bookapp.models.Book
 import com.example.bookapp.models.BookList
 import com.example.bookapp.models.UserSession
+import com.example.bookapp.repositories.BookRepository
 import com.example.bookapp.ui.theme.LoadingIndicator
 import com.example.bookapp.ui.theme.PrimaryBook
 import com.example.bookapp.ui.theme.TextSecondary
+import com.example.bookapp.viewModel.LibraryViewModel
 import com.example.bookapp.viewModel.ProfileViewModel
+import com.example.bookapp.viewModelFactory.LibraryViewModelFactory
 import com.example.bookapp.viewModelFactory.ProfileViewModelFactory
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileScreen(
     navController: NavController,
-    viewModel: ProfileViewModel = viewModel(factory = ProfileViewModelFactory())
+    viewModel: ProfileViewModel = viewModel(factory = ProfileViewModelFactory()),
+    sharedLibraryViewModel: LibraryViewModel = viewModel(factory = LibraryViewModelFactory(BookRepository()))
 ) {
     val bookLists by viewModel.bookLists.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
@@ -86,7 +92,14 @@ fun ProfileScreen(
 
     LaunchedEffect(Unit) {
         UserSession.currentUser.value?.id?.let { userId ->
-            viewModel.loadUserBookLists(userId)
+            viewModel.loadUserBookLists(userId, forceRefresh = true)
+            sharedLibraryViewModel.loadUserLists(userId, forceRefresh = true)
+        }
+    }
+
+    LaunchedEffect(bookLists) {
+        UserSession.currentUser.value?.id?.let { userId ->
+            sharedLibraryViewModel.loadUserLists(userId, forceRefresh = true)
         }
     }
 
@@ -131,7 +144,7 @@ fun ProfileScreen(
                     onClick = {
                         if (newListName.isNotBlank()) {
                             UserSession.currentUser.value?.id?.let { userId ->
-                                viewModel.createBookList(userId, newListName)
+                                viewModel.createBookList(userId, newListName.trim())
                             }
                             newListName = ""
                             showCreateListDialog = false
@@ -162,13 +175,14 @@ fun ProfileScreen(
             CenterAlignedTopAppBar(
                 title = { Text("Профиль", style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold)) },
                 navigationIcon = {
-                    IconButton(onClick = { navController.navigate("library") }) {
+                    IconButton(onClick = { navController.popBackStack() }) {
                         Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
                     }
                 },
                 colors = TopAppBarDefaults.centerAlignedTopAppBarColors(containerColor = Color.Transparent)
             )
         },
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
         LazyColumn(
@@ -176,9 +190,8 @@ fun ProfileScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp) // Уменьшили шаг между списками с 24.dp до 12.dp для плотности
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Компактные горизонтальные секции подборок
             items(bookLists.size) { index ->
                 BookListSection(bookLists[index], navController)
             }
@@ -208,9 +221,8 @@ private fun BookListSection(bookList: BookList, navController: NavController) {
         modifier = Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(20.dp))
-            .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 12.dp) // Оптимизировали padding, убрав лишнюю высоту
+            .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 12.dp)
     ) {
-        // Заголовок списка с аккуратной текстовой кнопкой
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth(),
@@ -241,7 +253,7 @@ private fun BookListSection(bookList: BookList, navController: NavController) {
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp)) // Сделали зазор чуть меньше для плотности
+        Spacer(modifier = Modifier.height(8.dp))
 
         if (bookList.books.isEmpty()) {
             Text(
@@ -272,14 +284,13 @@ private fun BookItem(book: Book, navController: NavController) {
         modifier = Modifier
             .width(115.dp)
             .clickable(
-                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                interactionSource = remember { MutableInteractionSource() },
                 indication = null
             ) {
                 navController.navigate("book/${book.id}")
             },
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Обложка книги в портретных пропорциях
         ElevatedCard(
             modifier = Modifier
                 .fillMaxWidth()
@@ -296,9 +307,8 @@ private fun BookItem(book: Book, navController: NavController) {
             )
         }
 
-        Spacer(modifier = Modifier.height(6.dp)) // Слегка уменьшили отступы под обложкой
+        Spacer(modifier = Modifier.height(6.dp))
 
-        // Название книги
         Text(
             text = book.title,
             style = MaterialTheme.typography.bodyMedium.copy(
@@ -314,7 +324,6 @@ private fun BookItem(book: Book, navController: NavController) {
 
         Spacer(modifier = Modifier.height(2.dp))
 
-        // Автор
         Text(
             text = book.author,
             style = MaterialTheme.typography.bodySmall.copy(

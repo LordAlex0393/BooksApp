@@ -26,6 +26,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.BookmarkAdded
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -40,14 +42,18 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,22 +79,37 @@ import com.example.bookapp.ui.theme.SurfaceCard
 import com.example.bookapp.ui.theme.TextPrimary
 import com.example.bookapp.ui.theme.TextSecondary
 import com.example.bookapp.viewModel.BookViewModel
+import com.example.bookapp.viewModel.LibraryViewModel
 import com.example.bookapp.viewModelFactory.BookViewModelFactory
+import com.example.bookapp.viewModelFactory.LibraryViewModelFactory
+import kotlinx.coroutines.launch
 
 @Composable
 fun BookScreen(
     navController: NavController,
     bookId: String,
-    viewModel: BookViewModel = viewModel(factory = BookViewModelFactory(BookRepository()))
+    viewModel: BookViewModel = viewModel(factory = BookViewModelFactory(BookRepository())),
+    libraryViewModel: LibraryViewModel = viewModel(factory = LibraryViewModelFactory(BookRepository()))
 ) {
     val book: Book? by viewModel.book
     val isLoading: Boolean by viewModel.isLoading
     val errorMessage: String? by viewModel.errorMessage
     var showReviewDialog by remember { mutableStateOf(false) }
+    var showAddToListDialog by remember { mutableStateOf(false) }
     var rating by remember { mutableStateOf(0) }
     var reviewText by remember { mutableStateOf("") }
     var isSpoiler by remember { mutableStateOf(false) }
     val similarBooks by viewModel.similarBooks.collectAsState()
+    val userLists by libraryViewModel.userLists.collectAsState()
+
+    val isBookInAnyList by remember(userLists, bookId) {
+        derivedStateOf {
+            userLists.any { list -> list.books.any { it.id == bookId } }
+        }
+    }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
 
     val starColors = remember(rating) {
         List(5) { index -> if (index < rating) Color(0xFFFFD700) else Color(0xFFE0E0E0) }
@@ -97,6 +118,9 @@ fun BookScreen(
     LaunchedEffect(bookId) {
         viewModel.loadBook(bookId)
         viewModel.loadSimilarBooks(bookId)
+        UserSession.currentUser.value?.id?.let { userId ->
+            libraryViewModel.loadUserLists(userId)
+        }
     }
 
     if (isLoading) {
@@ -146,6 +170,7 @@ fun BookScreen(
         )
 
         Scaffold(
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             containerColor = MaterialTheme.colorScheme.background
         ) { innerPadding ->
             LazyColumn(
@@ -231,6 +256,7 @@ fun BookScreen(
                         )
                     }
                 }
+
                 item {
                     LazyRow(
                         modifier = Modifier
@@ -275,6 +301,7 @@ fun BookScreen(
                         }
                     }
                 }
+
                 item {
                     Box(
                         modifier = Modifier
@@ -291,6 +318,30 @@ fun BookScreen(
                         )
                     }
                 }
+
+                item {
+                    Button(
+                        onClick = { showAddToListDialog = true },
+                        modifier = Modifier
+                            .fillMaxWidth(0.8f)
+                            .padding(bottom = 18.dp)
+                            .height(48.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryBook)
+                    ) {
+                        Icon(
+                            imageVector = if (isBookInAnyList) Icons.Default.BookmarkAdded else Icons.Default.BookmarkAdd,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (isBookInAnyList) "В ваших списках" else "Добавить в список",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+
                 item {
                     Column(
                         modifier = Modifier
@@ -313,9 +364,11 @@ fun BookScreen(
                         )
                     }
                 }
+
                 item {
                     ReviewsSection(currentBook, navController)
                 }
+
                 item {
                     Button(
                         onClick = { showReviewDialog = true },
@@ -330,6 +383,7 @@ fun BookScreen(
                         Text("Оставить свой отзыв", style = MaterialTheme.typography.labelLarge)
                     }
                 }
+
                 if (similarBooks.isNotEmpty()) {
                     item {
                         Spacer(modifier = Modifier.height(32.dp))
@@ -341,10 +395,33 @@ fun BookScreen(
                                 .padding(horizontal = 24.dp)
                         )
                         Spacer(modifier = Modifier.height(12.dp))
-                        SimilarBooksGrid(similarBooks = similarBooks, navController = navController)
+                        SimilarBooksGrid(
+                            similarBooks = similarBooks,
+                            navController = navController,
+                            libraryViewModel = libraryViewModel,
+                            onListUpdated = { message ->
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar(message)
+                                }
+                            }
+                        )
                     }
                 }
             }
+
+            if (showAddToListDialog) {
+                AddToListDialog(
+                    book = currentBook,
+                    viewModel = libraryViewModel,
+                    onDismiss = { showAddToListDialog = false },
+                    onSaved = {
+                        coroutineScope.launch {
+                            snackbarHostState.showSnackbar("Списки для «${currentBook.title}» обновлены")
+                        }
+                    }
+                )
+            }
+
             if (showReviewDialog) {
                 AlertDialog(
                     onDismissRequest = { showReviewDialog = false },
@@ -441,8 +518,14 @@ fun BookScreen(
         }
     }
 }
+
 @Composable
-fun SimilarBooksGrid(similarBooks: List<Book>, navController: NavController) {
+fun SimilarBooksGrid(
+    similarBooks: List<Book>,
+    navController: NavController,
+    libraryViewModel: LibraryViewModel,
+    onListUpdated: (String) -> Unit = {}
+) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -458,7 +541,12 @@ fun SimilarBooksGrid(similarBooks: List<Book>, navController: NavController) {
             ) {
                 rowBooks.forEach { book ->
                     Box(modifier = Modifier.weight(1f)) {
-                        BookGridItem(book = book, navController = navController)
+                        BookGridItem(
+                            book = book,
+                            navController = navController,
+                            viewModel = libraryViewModel,
+                            onListUpdated = onListUpdated
+                        )
                     }
                 }
                 if (rowBooks.size == 1) {
@@ -468,6 +556,7 @@ fun SimilarBooksGrid(similarBooks: List<Book>, navController: NavController) {
         }
     }
 }
+
 @Composable
 fun BookCover(book: Book, modifier: Modifier = Modifier) {
     val painter = rememberAsyncImagePainter(model = book.cover_url)
@@ -485,6 +574,7 @@ fun BookCover(book: Book, modifier: Modifier = Modifier) {
         )
     }
 }
+
 @Composable
 private fun ReviewsSection(book: Book, navController: NavController) {
     val visibleReviews = 3
@@ -530,6 +620,7 @@ private fun ReviewsSection(book: Book, navController: NavController) {
         }
     }
 }
+
 @Composable
 fun ReviewCardContent(review: Review, modifier: Modifier = Modifier) {
     var spoilerRevealed by remember(review.id) { mutableStateOf(false) }
@@ -664,6 +755,7 @@ fun ReviewCardContent(review: Review, modifier: Modifier = Modifier) {
         }
     }
 }
+
 fun String.formatDate(): String {
     return if (this.length >= 10) this.substring(0, 10).replace("-", ".") else this
 }

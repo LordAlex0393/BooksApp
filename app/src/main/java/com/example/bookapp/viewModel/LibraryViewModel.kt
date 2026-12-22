@@ -22,7 +22,6 @@ enum class YearFilter(val label: String) {
     MODERN("Современные (с 1991)")
 }
 
-
 class LibraryViewModel(private val repository: BookRepository) : ViewModel() {
     private val _books = MutableStateFlow<List<Book>>(emptyList())
     val books: StateFlow<List<Book>> = _books.asStateFlow()
@@ -113,24 +112,76 @@ class LibraryViewModel(private val repository: BookRepository) : ViewModel() {
         }
     }
 
-    fun addBookToList(listId: String, bookId: String) {
-        viewModelScope.launch {
-            try { repository.addBookToList(listId, bookId) } catch (_: Exception) {}
-        }
-    }
-
-    fun removeBookFromList(listId: String, bookId: String) {
-        viewModelScope.launch {
-            try { repository.removeBookFromList(listId, bookId) } catch (_: Exception) {}
-        }
-    }
-
-    fun loadUserLists(userId: String) {
+    fun loadUserLists(userId: String, forceRefresh: Boolean = false) {
         viewModelScope.launch {
             try {
+                if (forceRefresh) {
+                    repository.clearCache()
+                }
                 _userLists.value = repository.getUserBookLists(userId)
                     .filter { it.creator_id == userId }
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun saveBookListsSelection(
+        userId: String,
+        book: Book,
+        checkedExistingLists: Map<String, Boolean>,
+        newListsToCreate: List<Pair<String, Boolean>>,
+        onComplete: (Boolean) -> Unit = {}
+    ) {
+        val currentLists = _userLists.value
+        val optimisticUpdated = currentLists.map { list ->
+            val shouldContain = checkedExistingLists[list.id] ?: list.books.any { it.id == book.id }
+            val alreadyContains = list.books.any { it.id == book.id }
+            val updatedBooks = when {
+                shouldContain && !alreadyContains -> list.books + book
+                !shouldContain && alreadyContains -> list.books.filterNot { it.id == book.id }
+                else -> list.books
+            }
+            list.copy(books = updatedBooks)
+        }
+        _userLists.value = optimisticUpdated
+
+        viewModelScope.launch {
+            try {
+                for ((listName, isChecked) in newListsToCreate) {
+                    val trimmedName = listName.trim()
+                    if (trimmedName.isNotBlank()) {
+                        val created = repository.createBookList(userId, trimmedName)
+                        if (isChecked) {
+                            repository.addBookToList(created.id, book.id)
+                        }
+                    }
+                }
+
+                for ((listId, isChecked) in checkedExistingLists) {
+                    val wasInList = currentLists
+                        .find { it.id == listId }
+                        ?.books?.any { it.id == book.id } ?: false
+
+                    if (isChecked && !wasInList) {
+                        repository.addBookToList(listId, book.id)
+                    } else if (!isChecked && wasInList) {
+                        repository.removeBookFromList(listId, book.id)
+                    }
+                }
+
+                repository.clearCache()
+                _userLists.value = repository.getUserBookLists(userId)
+                    .filter { it.creator_id == userId }
+                onComplete(true)
+            } catch (e: Exception) {
+                repository.clearCache()
+                try {
+                    _userLists.value = repository.getUserBookLists(userId)
+                        .filter { it.creator_id == userId }
+                } catch (_: Exception) {
+                }
+                onComplete(false)
+            }
         }
     }
 }
