@@ -12,21 +12,18 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 class ProfileViewModel(
-    private val repository: BookRepository) : ViewModel() {
+    private val repository: BookRepository
+) : ViewModel() {
 
-    // Состояние загрузки
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
-    // Списки книг
     private val _bookLists = MutableStateFlow<List<BookList>>(emptyList())
     val bookLists: StateFlow<List<BookList>> = _bookLists.asStateFlow()
 
-    // Ошибки
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
-    // Загрузка данных
     fun loadUserBookLists(userId: String, forceRefresh: Boolean = false) {
         viewModelScope.launch {
             _isLoading.value = true
@@ -37,10 +34,11 @@ class ProfileViewModel(
                     repository.clearCache()
                 }
                 _bookLists.value = repository.getUserBookLists(userId)
+                    .filter { it.creator_id == userId }
             } catch (e: Exception) {
-                _error.value = when {
-                    e is NoInternetException -> "Нет интернет-соединения"
-                    e is ServerException -> "Ошибка сервера"
+                _error.value = when (e) {
+                    is NoInternetException -> "Нет интернет-соединения"
+                    is ServerException -> "Ошибка сервера"
                     else -> "Не удалось загрузить данные"
                 }
                 Log.e("ProfileViewModel", "Error loading books", e)
@@ -50,36 +48,37 @@ class ProfileViewModel(
         }
     }
 
-    // Сброс ошибки
     fun clearError() {
         _error.value = null
     }
 
-    fun removeBookFromList(listId: String, bookId: String) {
+    fun removeBookFromList(listId: String, bookId: String, onComplete: () -> Unit = {}) {
         viewModelScope.launch {
             try {
                 repository.removeBookFromList(listId, bookId)
-                // Обновляем данные после удаления
                 UserSession.currentUser.value?.id?.let { userId ->
-                    loadUserBookLists(userId)
+                    loadUserBookLists(userId, forceRefresh = true)
                 }
+                onComplete()
             } catch (e: Exception) {
-                // Обработка ошибок
+                _error.value = "Не удалось удалить книгу из списка"
             }
         }
     }
 
-    fun createBookList(userId: String, listName: String) {
+    fun createBookList(userId: String, listName: String, onSuccess: () -> Unit = {}) {
         viewModelScope.launch {
             try {
                 if (!repository.isListNameUnique(userId, listName)) {
-                    throw Exception("Список с таким именем уже существует")
+                    _error.value = "Список с таким именем уже существует"
+                    return@launch
                 }
 
-                val newList = repository.createBookList(userId, listName)
-                // Вместо локального добавления, перезагружаем данные
-                loadUserBookLists(userId, true) // forceRefresh = true
-
+                repository.createBookList(userId, listName)
+                repository.clearCache()
+                _bookLists.value = repository.getUserBookLists(userId)
+                    .filter { it.creator_id == userId }
+                onSuccess()
             } catch (e: Exception) {
                 _error.value = e.message ?: "Ошибка создания списка"
             }
@@ -93,11 +92,10 @@ class ProfileViewModel(
 
             try {
                 repository.deleteBookList(listId)
-                // Обновляем данные после удаления
                 UserSession.currentUser.value?.id?.let { userId ->
                     loadUserBookLists(userId, true)
                 }
-                onSuccess() // Колбэк для навигации назад после удаления
+                onSuccess()
             } catch (e: Exception) {
                 _error.value = "Не удалось удалить список: ${e.message}"
                 Log.e("ProfileViewModel", "Error deleting list", e)
@@ -108,6 +106,5 @@ class ProfileViewModel(
     }
 }
 
-// Кастомные исключения (можно вынести в отдельный файл)
 class NoInternetException : Exception()
 class ServerException : Exception()

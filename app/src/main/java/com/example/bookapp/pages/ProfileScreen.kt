@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -108,8 +109,13 @@ fun ProfileScreen(
     }
 
     if (showCreateListDialog) {
+        val isFreeLimitReached = displayLists.size >= 3
+
         AlertDialog(
-            onDismissRequest = { showCreateListDialog = false },
+            onDismissRequest = {
+                newListName = ""
+                showCreateListDialog = false
+            },
             shape = RoundedCornerShape(24.dp),
             containerColor = MaterialTheme.colorScheme.surface,
             title = {
@@ -121,40 +127,68 @@ fun ProfileScreen(
                 )
             },
             text = {
-                Column {
-                    Text(
-                        "Введите название для вашей новой подборки книг:",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = newListName,
-                        onValueChange = { newListName = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        placeholder = { Text("Например: Хочу прочесть") }
-                    )
+                if (isFreeLimitReached) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(PrimaryBook.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+                            .padding(12.dp)
+                    ) {
+                        Column {
+                            Text(
+                                text = "Достигнут лимит бесплатного тарифа (3 списка)",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    color = PrimaryBook,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Оформите BookApp Premium, чтобы создавать неограниченное число подборок.",
+                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary)
+                            )
+                        }
+                    }
+                } else {
+                    Column {
+                        Text(
+                            "Введите название для вашей новой подборки книг:",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        OutlinedTextField(
+                            value = newListName,
+                            onValueChange = { newListName = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            placeholder = { Text("Например: Хочу прочесть") }
+                        )
+                    }
                 }
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        if (newListName.isNotBlank()) {
-                            UserSession.currentUser.value?.id?.let { userId ->
-                                viewModel.createBookList(userId, newListName.trim())
-                                sharedLibraryViewModel.loadUserLists(userId, forceRefresh = true)
+                if (!isFreeLimitReached) {
+                    Button(
+                        onClick = {
+                            val trimmed = newListName.trim()
+                            if (trimmed.isNotBlank()) {
+                                UserSession.currentUser.value?.id?.let { userId ->
+                                    viewModel.createBookList(userId, trimmed) {
+                                        sharedLibraryViewModel.loadUserLists(userId, forceRefresh = true)
+                                    }
+                                }
+                                newListName = ""
+                                showCreateListDialog = false
                             }
-                            newListName = ""
-                            showCreateListDialog = false
-                        }
-                    },
-                    enabled = newListName.isNotBlank(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryBook)
-                ) {
-                    Text("Создать")
+                        },
+                        enabled = newListName.isNotBlank(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryBook)
+                    ) {
+                        Text("Создать")
+                    }
                 }
             },
             dismissButton = {
@@ -164,7 +198,10 @@ fun ProfileScreen(
                         showCreateListDialog = false
                     }
                 ) {
-                    Text("Отмена", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                    Text(
+                        text = if (isFreeLimitReached) "Закрыть" else "Отмена",
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                    )
                 }
             }
         )

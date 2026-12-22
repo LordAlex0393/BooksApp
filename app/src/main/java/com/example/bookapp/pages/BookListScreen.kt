@@ -75,19 +75,17 @@ fun BookListScreen(
     viewModel: ProfileViewModel = viewModel(factory = ProfileViewModelFactory()),
     sharedLibraryViewModel: LibraryViewModel = viewModel(factory = LibraryViewModelFactory(BookRepository()))
 ) {
-    val bookLists by viewModel.bookLists.collectAsState()
+    val sharedLists by sharedLibraryViewModel.userLists.collectAsState()
+    val profileLists by viewModel.bookLists.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     var showDeleteListDialog by remember { mutableStateOf(false) }
+
+    val displayLists = if (sharedLists.isNotEmpty()) sharedLists else profileLists
 
     LaunchedEffect(listId) {
         UserSession.currentUser.value?.id?.let { userId ->
             viewModel.loadUserBookLists(userId, forceRefresh = true)
-        }
-    }
-
-    LaunchedEffect(bookLists) {
-        UserSession.currentUser.value?.id?.let { userId ->
-            sharedLibraryViewModel.loadUserLists(userId, forceRefresh = true)
+            sharedLibraryViewModel.loadUserLists(userId, forceRefresh = false)
         }
     }
 
@@ -123,12 +121,12 @@ fun BookListScreen(
         )
     }
 
-    if (isLoading) {
+    if (isLoading && displayLists.isEmpty()) {
         LoadingIndicator()
         return
     }
 
-    val currentList = bookLists.find { it.id == listId }
+    val currentList = displayLists.find { it.id == listId }
 
     Scaffold(
         topBar = {
@@ -199,10 +197,13 @@ fun BookListScreen(
                         items(currentList.books) { book ->
                             BookListItem(
                                 book = book,
-                                listId = listId,
                                 navController = navController,
                                 onDeleteClick = { bookId ->
-                                    viewModel.removeBookFromList(listId, bookId)
+                                    viewModel.removeBookFromList(listId, bookId) {
+                                        UserSession.currentUser.value?.id?.let { userId ->
+                                            sharedLibraryViewModel.loadUserLists(userId, forceRefresh = true)
+                                        }
+                                    }
                                 }
                             )
                         }
@@ -243,7 +244,6 @@ fun BookListScreen(
 @Composable
 private fun BookListItem(
     book: Book,
-    listId: String,
     navController: NavController,
     onDeleteClick: (String) -> Unit
 ) {
