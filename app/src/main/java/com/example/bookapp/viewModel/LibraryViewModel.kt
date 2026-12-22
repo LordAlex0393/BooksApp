@@ -133,7 +133,7 @@ class LibraryViewModel(private val repository: BookRepository) : ViewModel() {
         onComplete: (Boolean) -> Unit = {}
     ) {
         val currentLists = _userLists.value
-        val optimisticUpdated = currentLists.map { list ->
+        val optimisticExisting = currentLists.map { list ->
             val shouldContain = checkedExistingLists[list.id] ?: list.books.any { it.id == book.id }
             val alreadyContains = list.books.any { it.id == book.id }
             val updatedBooks = when {
@@ -143,7 +143,18 @@ class LibraryViewModel(private val repository: BookRepository) : ViewModel() {
             }
             list.copy(books = updatedBooks)
         }
-        _userLists.value = optimisticUpdated
+        val optimisticNew = newListsToCreate.mapIndexedNotNull { idx, (name, isChecked) ->
+            val trimmed = name.trim()
+            if (trimmed.isBlank()) null
+            else BookList(
+                id = "optimistic_${System.currentTimeMillis()}_$idx",
+                name = trimmed,
+                creator_id = userId,
+                created_at = "",
+                books = if (isChecked) listOf(book) else emptyList()
+            )
+        }
+        _userLists.value = optimisticExisting + optimisticNew
 
         viewModelScope.launch {
             try {

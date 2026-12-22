@@ -552,6 +552,9 @@ fun AddToListDialog(
     var newListTitle by remember { mutableStateOf("") }
     var localCreatedLists by remember(book.id) { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
 
+    val totalListsCount = userLists.size + localCreatedLists.size
+    val isFreeLimitReached = totalListsCount >= 3
+
     LaunchedEffect(currentUser?.id) {
         currentUser?.id?.let { userId ->
             if (userLists.isEmpty()) {
@@ -656,38 +659,62 @@ fun AddToListDialog(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 if (isCreatingNewList) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        OutlinedTextField(
-                            value = newListTitle,
-                            onValueChange = { newListTitle = it },
-                            placeholder = { Text("Название списка...", fontSize = 13.sp) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Button(
-                            onClick = {
-                                val trimmed = newListTitle.trim()
-                                if (trimmed.isNotBlank()) {
-                                    val tempId = "temp_${System.currentTimeMillis()}"
-                                    localCreatedLists = localCreatedLists + (tempId to trimmed)
-                                    checkedStates = checkedStates.toMutableMap().apply {
-                                        put(tempId, true)
-                                    }
-                                    newListTitle = ""
-                                    isCreatingNewList = false
-                                }
-                            },
-                            enabled = newListTitle.isNotBlank(),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryBook),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                    if (isFreeLimitReached) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(PrimaryBook.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+                                .padding(12.dp)
                         ) {
-                            Text("ОК")
+                            Column {
+                                Text(
+                                    text = "Достигнут лимит бесплатного тарифа (3 списка)",
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        color = PrimaryBook,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Оформите BookApp Premium, чтобы создавать неограниченное число подборок.",
+                                    style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary)
+                                )
+                            }
+                        }
+                    } else {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedTextField(
+                                value = newListTitle,
+                                onValueChange = { newListTitle = it },
+                                placeholder = { Text("Название списка...", fontSize = 13.sp) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Button(
+                                onClick = {
+                                    val trimmed = newListTitle.trim()
+                                    if (trimmed.isNotBlank()) {
+                                        val tempId = "temp_${System.currentTimeMillis()}"
+                                        localCreatedLists = localCreatedLists + (tempId to trimmed)
+                                        checkedStates = checkedStates.toMutableMap().apply {
+                                            put(tempId, true)
+                                        }
+                                        newListTitle = ""
+                                        isCreatingNewList = false
+                                    }
+                                },
+                                enabled = newListTitle.isNotBlank(),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = PrimaryBook),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                            ) {
+                                Text("ОК")
+                            }
                         }
                     }
                 } else {
@@ -723,7 +750,7 @@ fun AddToListDialog(
                             name to (checkedStates[tempId] ?: true)
                         }.toMutableList()
 
-                        if (isCreatingNewList && newListTitle.isNotBlank()) {
+                        if (isCreatingNewList && !isFreeLimitReached && newListTitle.isNotBlank()) {
                             newListsWithSelection.add(newListTitle.trim() to true)
                         }
 
